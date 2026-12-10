@@ -1,0 +1,174 @@
+name: secureflow
+
+services:
+
+  # ==========================================
+  # PostgreSQL Database
+  # ==========================================
+  postgres:
+    image: postgres:16
+    container_name: secureflow-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+
+      SUBMISSION_DB_NAME: ${SUBMISSION_DB_NAME}
+      SUBMISSION_DB_USER: ${SUBMISSION_DB_USER}
+      SUBMISSION_DB_PASSWORD: ${SUBMISSION_DB_PASSWORD}
+
+      SCANNER_DB_NAME: ${SCANNER_DB_NAME}
+      SCANNER_DB_USER: ${SCANNER_DB_USER}
+      SCANNER_DB_PASSWORD: ${SCANNER_DB_PASSWORD}
+
+    ports:
+      - "127.0.0.1:5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - secureflow-network
+
+
+  # ==========================================
+  # Kafka Volume Initialization
+  # ==========================================
+  kafka-init:
+    image: apache/kafka:3.9.1
+    container_name: secureflow-kafka-init
+
+    user: "0:0"
+
+    entrypoint: ["/bin/sh", "-c"]
+
+    command:
+      - |
+        echo "Initializing Kafka volume permissions..."
+        chown -R 1000:1000 /tmp/kraft-combined-logs &&
+        chmod 750 /tmp/kraft-combined-logs &&
+        echo "Kafka volume permissions configured successfully."
+
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+
+    restart: "no"
+
+    networks:
+      - secureflow-network
+
+
+  # ==========================================
+  # Apache Kafka - KRaft Mode
+  # ==========================================
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: secureflow-kafka
+    restart: unless-stopped
+
+    user: "1000:1000"
+
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+    ports:
+      - "127.0.0.1:9092:9092"
+
+    environment:
+      # Cluster configuration
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      # Listener configuration
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:29093
+
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+
+      # Replication configuration
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      # Topic and consumer configuration
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      # Storage configuration
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+
+      # JVM memory configuration
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+    networks:
+      - secureflow-network
+
+
+  # ==========================================
+  # Kafka UI
+  # ==========================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: secureflow-kafka-ui
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8081:8080"
+
+    environment:
+      KAFKA_CLUSTERS_0_NAME: secureflow-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+    networks:
+      - secureflow-network
+
+
+# ==========================================
+# Persistent Volumes
+# ==========================================
+volumes:
+  postgres_data:
+  kafka_data:
+
+
+# ==========================================
+# Docker Network
+# ==========================================
+networks:
+  secureflow-network:
+    driver: bridge

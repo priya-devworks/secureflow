@@ -1,0 +1,44 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Golang
+*.exe
+*.test
+*.out
+bin/
+coverage.out
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE
+.vscode/
+.idea/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
+logs/
+
+# Local data
+data/
+
+# Kubernetes credentials
+kubeconfig
+kubeconfig.yaml
+
+# Private keys
+*.pem
+*.key
